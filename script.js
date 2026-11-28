@@ -25,7 +25,7 @@ const STATE = { siswa:[], absensi:[], pelanggaran:[], konseling:[], kolaborasi:[
    situs ini (lihat PANDUAN-UPDATE.md), supaya guru mapel tidak perlu tahu atau
    menempel URL Apps Script sama sekali. Kalau dikosongkan, layar Admin BK tetap
    bisa mengisi URL secara manual seperti sebelumnya (mode lama tidak rusak). */
-const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyW6mLQ8lLa6wGuYQcnNGpl9EONH7OgO8FP0oaoAGTxTXSA8Q_Ceg46gy_65PSubiFX/exec';
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbxMmW2KnIZ0wcygomGcoWXtEtrjAIR8jBMWXjlWD6dlANTZt7IQpcv54LOC6EM4Zgac/exec';
 
 /* URL Web App yang pernah tersimpan di browser (localStorage) dulu SELALU menang atas
    DEFAULT_API_URL, jadi setelah URL di file ini diganti, browser yang sudah pernah login
@@ -1235,7 +1235,8 @@ function renderPelanggaranChart(){
 function renderAbsensiChart(canvasId, absensiData){
   const statuses = ['Hadir','Sakit','Izin','Alpa'];
   const colorMap = { Hadir:'#3E9A63', Sakit:'#3B7DD8', Izin:'#E0932F', Alpa:'#D9614F' };
-  const counts = statuses.map(s => absensiData.filter(a=>a.Status===s).length);
+  const tally = {}; for (let i = 0; i < absensiData.length; i++){ const st = absensiData[i].Status; tally[st] = (tally[st] || 0) + 1; }
+  const counts = statuses.map(s => tally[s] || 0);
   destroyChart(canvasId);
   const isDoughnut = canvasId === 'chartAbsensi';
   charts[canvasId] = new Chart($('#'+canvasId), {
@@ -1394,20 +1395,30 @@ $('#btnBulkDeleteSiswa')?.addEventListener('click', async () => {
 $('#filterKelasSiswa').addEventListener('change', () => renderSiswa());
 
 /* ---------------- ABSENSI ---------------- */
-function renderAbsensi(searchQuery){
+/* Tabel Absensi hanya menggambar sebagian baris (ABSENSI_PAGE_SIZE) lalu menambah
+   lagi lewat tombol "Tampilkan lagi". Menggambar ~20 ribu baris sekaligus itu yang
+   bikin pindah menu lambat. Grafik tetap menghitung SEMUA baris yang cocok filter. */
+const ABSENSI_PAGE_SIZE = 200;
+let absensiLimit = ABSENSI_PAGE_SIZE;
+function renderAbsensi(searchQuery, keepLimit){
+  // Dipanggil juga sebagai handler 'change' (argumen pertama = Event), jadi pastikan string.
+  if (typeof searchQuery !== 'string') searchQuery = undefined;
+  if (keepLimit !== true) absensiLimit = ABSENSI_PAGE_SIZE;
   const tgl = $('#filterTglAbsensi').value;
   const kelas = $('#filterKelasAbsensi').value;
   const status = $('#filterStatusAbsensi').value;
   let rows = STATE.absensi.filter(a => (!tgl || a.Tanggal===tgl) && (!kelas || a.Kelas===kelas) && (!status || a.Status===status));
   if (searchQuery) rows = rows.filter(a => (a.Nama||'').toLowerCase().includes(searchQuery) || (a.Keterangan||'').toLowerCase().includes(searchQuery));
-  rows.sort((a,b)=> new Date(b.Tanggal)-new Date(a.Tanggal));
+  // Tanggal berformat yyyy-MM-dd -> cukup bandingkan string (jauh lebih cepat dari new Date()).
+  rows.sort((a,b)=> { const x = String(b.Tanggal||''), y = String(a.Tanggal||''); return x < y ? -1 : (x > y ? 1 : 0); });
   renderAbsensiChart('chartAbsensiPage', rows);
   const tbody = $('#tableAbsensi tbody');
   const emptyState = $('#page-absensi .empty-state');
   if (!rows.length){ tbody.innerHTML=''; emptyState.style.display='block'; return; }
   emptyState.style.display='none';
   const badgeCls = { Hadir:'success', Sakit:'info', Izin:'amber', Alpa:'danger' };
-  tbody.innerHTML = rows.map(a => `<tr>
+  const shown = rows.slice(0, absensiLimit);
+  tbody.innerHTML = shown.map(a => `<tr>
       <td>${fmtDate(a.Tanggal)}</td><td>${escapeHtml(a.Nama||'-')}</td><td>${escapeHtml(a.Kelas||'-')}</td>
       <td><span class="badge badge--${badgeCls[a.Status]||'muted'}">${escapeHtml(a.Status||'-')}</span></td>
       <td>${escapeHtml(a.Keterangan||'-')}</td>
@@ -1415,8 +1426,16 @@ function renderAbsensi(searchQuery){
         <button class="icon-btn-sm wa" data-wa="${escapeHtml(a.ID)}" title="Kirim WA ke orang tua"><i class="fa-brands fa-whatsapp"></i></button>
         <button class="icon-btn-sm" data-edit="absensi" data-id="${escapeHtml(a.ID)}"><i class="fa-solid fa-pen"></i></button>
         <button class="icon-btn-sm danger" data-del="absensi" data-id="${escapeHtml(a.ID)}"><i class="fa-solid fa-trash"></i></button>
-      </div></td></tr>`).join('');
+      </div></td></tr>`).join('')
+    + (rows.length > shown.length
+      ? `<tr><td colspan="6" style="text-align:center;padding:14px"><span class="muted">Menampilkan ${shown.length} dari ${rows.length} data. </span><button type="button" class="btn btn-ghost" data-absensi-more>Tampilkan ${Math.min(ABSENSI_PAGE_SIZE, rows.length - shown.length)} lagi</button></td></tr>`
+      : '');
 }
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-absensi-more]')) return;
+  absensiLimit += ABSENSI_PAGE_SIZE;
+  renderAbsensi($('#globalSearch').value.trim().toLowerCase() || undefined, true);
+});
 ['#filterTglAbsensi','#filterKelasAbsensi','#filterStatusAbsensi'].forEach(sel => $(sel).addEventListener('change', renderAbsensi));
 
 /* ---------------- PELANGGARAN ---------------- */
